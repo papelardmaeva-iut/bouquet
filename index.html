@@ -2,28 +2,20 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bouquet en nuage de points</title>
 <style>
-  html, body { margin: 0; background: #000; overflow: hidden; overscroll-behavior: none;
-    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
     font-family: ui-monospace, Menlo, Consolas, monospace; }
-  body { position: fixed; inset: 0; }               /* évite les sauts de hauteur de la barre d'adresse */
-  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
   canvas:active { cursor: grabbing; }
-  #hint { position: fixed; left: 0; right: 0; bottom: calc(14px + env(safe-area-inset-bottom));
-    text-align: center; color: #ffffff66; font-size: 12px; letter-spacing: .04em; pointer-events: none; padding: 0 64px; }
-  #replay { position: fixed; right: 12px; bottom: calc(8px + env(safe-area-inset-bottom)); width: 44px; height: 44px;
-    border: 0; border-radius: 50%; background: #ffffff22; color: #ffffffaa; font-size: 22px; line-height: 44px; padding: 0; }
-  #load { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-    color: #ffffff88; font-size: 14px; letter-spacing: .08em; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 14px; text-align: center;
+    color: #ffffff66; font-size: 12px; letter-spacing: .04em; pointer-events: none; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="load">chargement du bouquet…</div>
-<div id="hint"></div>
-<button id="replay" aria-label="Rejouer">↻</button>
+<div id="hint">Puedes arrastrar para girar, hacer zoom y R para repetir</div>
 
 <script>
 /* ============================================================
@@ -31,17 +23,8 @@
    Tout est généré par code : papier kraft rose, roses, lys stargazer,
    feuilles, ruban et un papillon bleu qui vole autour.
    ============================================================ */
-const boot = () => {
+(() => {
 'use strict';
-
-// ---------- Appareil : qualité réduite sur mobile (le PC reste identique) ----
-const TOUCH = matchMedia('(pointer:coarse)').matches;
-const LOW = TOUCH || Math.min(innerWidth, innerHeight) < 700;
-const Q = LOW ? 0.5 : 1;                       // part de points conservée
-const SIZEMUL = 1/Math.sqrt(Q);                // points plus gros pour garder le même rendu
-document.getElementById('hint').textContent = TOUCH
-  ? 'glisser : tourner · pincer : zoom · double-tap : rejouer'
-  : 'glisser : tourner · molette : zoom · R : rejouer';
 
 // ---------- Outils ----------------------------------------------------------
 const SEED = 20261221;                       // change la graine = autre bouquet
@@ -73,8 +56,7 @@ const toW = (f,x,y,z) => [
 // par point : x y z | r g b | naissance | dispersion x y z | taille  (11 floats)
 const FLOATS = 11;
 const data = [];
-function add(p, c, birth, size, jit=0.12, force=false){
-  if(!force){ if(Q<1 && rnd()>Q) return; size*=SIZEMUL; }
+function add(p, c, birth, size, jit=0.12){
   const k = 1-jit/2+jit*rnd();
   data.push(p[0],p[1],p[2], clamp(c[0]*k),clamp(c[1]*k),clamp(c[2]*k),
             birth+rnd()*0.45, G()*0.9, G()*0.9+0.5, G()*0.9, size);
@@ -137,7 +119,7 @@ function buildRibbon(){
     for(let j=0;j<44;j++) for(let i=0;i<200;i++){
       if(px[(j*200+i)*4]<128) continue;
       const X=(i-100)*K, Y=y0-(j-22)*K, a=X/rr;
-      add([rr*Math.sin(a),Y,rr*Math.cos(a)],[0.55,0.07,0.30],2.4,0.0075,0.05,true);
+      add([rr*Math.sin(a),Y,rr*Math.cos(a)],[0.55,0.07,0.30],2.4,0.0075,0.05);
     }
   }
   // deux pans qui retombent sur le cône
@@ -312,8 +294,6 @@ buildRibbon();
 buildFlowers();
 const STATIC = new Float32Array(data);
 const STATIC_COUNT = STATIC.length/FLOATS;
-data.length = 0;
-document.getElementById('load').remove();
 
 // ---------- Papillon (animé en JS à chaque image) --------------------------
 const WING_PTS = 1150, BODY_PTS = 220, BF_N = WING_PTS*2+BODY_PTS;
@@ -402,42 +382,19 @@ gl.enable(gl.DEPTH_TEST);gl.clearColor(0,0,0,1);
 // ---------- Interaction -----------------------------------------------------
 let rotY=0.4, tilt=0.12, cam=4.5, dragging=false, lx=0, ly=0, t0=performance.now();
 function resize(){
-  const dpr=Math.min(window.devicePixelRatio||1,LOW?1.5:2);
-  canvas.width=Math.round(canvas.clientWidth*dpr);canvas.height=Math.round(canvas.clientHeight*dpr);
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  canvas.width=Math.round(innerWidth*dpr);canvas.height=Math.round(innerHeight*dpr);
   gl.viewport(0,0,canvas.width,canvas.height);
 }
 addEventListener('resize',resize);resize();
-const ptrs=new Map(); let pinch0=0, cam0=0, lastTap=0;
-canvas.addEventListener('pointerdown',e=>{
-  ptrs.set(e.pointerId,[e.clientX,e.clientY]); canvas.setPointerCapture(e.pointerId);
-  if(ptrs.size===1){
-    dragging=true; lx=e.clientX; ly=e.clientY;
-    const n=performance.now(); if(n-lastTap<300) t0=n; lastTap=n;          // double-tap = rejouer
-  } else if(ptrs.size===2){
-    const [a,b]=[...ptrs.values()]; pinch0=Math.hypot(a[0]-b[0],a[1]-b[1]); cam0=cam; dragging=false;
-  }
-});
-canvas.addEventListener('pointermove',e=>{
-  if(!ptrs.has(e.pointerId)) return;
-  ptrs.set(e.pointerId,[e.clientX,e.clientY]);
-  if(ptrs.size===2){                                                       // pincer = zoom
-    const [a,b]=[...ptrs.values()], d=Math.hypot(a[0]-b[0],a[1]-b[1]);
-    if(pinch0>0) cam=clamp(cam0*pinch0/d,2.4,7);
-    return;
-  }
-  if(!dragging) return;
-  rotY+=(e.clientX-lx)*0.008; tilt=clamp(tilt+(e.clientY-ly)*0.005,-0.5,1.5); lx=e.clientX; ly=e.clientY;
-});
-const release=e=>{
-  ptrs.delete(e.pointerId);
-  if(ptrs.size===0) dragging=false;
-  else if(ptrs.size===1){const p=[...ptrs.values()][0]; lx=p[0]; ly=p[1]; dragging=true;}
-};
-canvas.addEventListener('pointerup',release);
-canvas.addEventListener('pointercancel',release);
-document.getElementById('replay').addEventListener('click',()=>t0=performance.now());
+canvas.addEventListener('pointerdown',e=>{dragging=true;lx=e.clientX;ly=e.clientY;canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener('pointermove',e=>{if(!dragging)return;
+  rotY+=(e.clientX-lx)*0.008;tilt=clamp(tilt+(e.clientY-ly)*0.005,-0.5,1.5);lx=e.clientX;ly=e.clientY;});
+canvas.addEventListener('pointerup',()=>dragging=false);
+canvas.addEventListener('pointercancel',()=>dragging=false);
 canvas.addEventListener('wheel',e=>{e.preventDefault();cam=clamp(cam*(1+e.deltaY*0.001),2.4,7);},{passive:false});
 addEventListener('keydown',e=>{if(e.key==='r'||e.key==='R')t0=performance.now();});
+canvas.addEventListener('dblclick',()=>t0=performance.now());
 
 // ---------- Boucle ----------------------------------------------------------
 let last=performance.now();
@@ -461,8 +418,7 @@ function frame(now){
 }
 requestAnimationFrame(frame);
 console.log('points :',STATIC_COUNT+BF_N);
-};
-requestAnimationFrame(()=>setTimeout(boot,30));
+})();
 </script>
 </body>
 </html>
