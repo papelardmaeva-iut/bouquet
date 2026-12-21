@@ -137,7 +137,7 @@ function buildRibbon(){
 const WHITE_PALETTE = {base:[0.95,0.94,0.92],dark:[0.55,0.53,0.52],light:[1,1,1]};   // roses du A
 const ROSE_PALETTES = [
   {base:[0.80,0.42,0.50],dark:[0.38,0.14,0.20],light:[0.96,0.72,0.76],w:0.45},   // rose poudré
-  {base:[0.96,0.90,0.90],dark:[0.60,0.50,0.52],light:[1.00,0.97,0.97],w:0.15}];  // blanc légèrement rosé
+  {base:[0.96,0.90,0.90],dark:[0.60,0.50,0.52],light:[1.00,0.97,0.97],w:0.15};  // blanc légèrement rosé
   {base:[0.86,0.34,0.50],dark:[0.42,0.10,0.24],light:[0.98,0.66,0.74],w:0.25}];  // rose soutenu
 function pickPalette(){let r=rnd();for(const p of ROSE_PALETTES){if((r-=p.w)<0)return p;}return ROSE_PALETTES[0];}
 
