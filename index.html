@@ -122,9 +122,9 @@ function buildRibbon(){
 
 // ---------- Fleurs ----------------------------------------------------------
 const ROSE_PALETTES = [
-  {base:[0.80,0.42,0.50],dark:[0.38,0.14,0.20],light:[0.96,0.72,0.76],w:0.45},   // rose poudré
-  {base:[0.84,0.72,0.62],dark:[0.46,0.34,0.28],light:[0.97,0.90,0.82],w:0.30},   // crème / beige
-  {base:[0.86,0.34,0.50],dark:[0.42,0.10,0.24],light:[0.98,0.66,0.74],w:0.25}];  // rose soutenu
+  {base:[0.95,0.94,0.92],dark:[0.58,0.56,0.55],light:[1.00,1.00,1.00],w:0.60},   // blanc pur
+  {base:[0.93,0.90,0.84],dark:[0.55,0.51,0.46],light:[0.99,0.98,0.95],w:0.25},   // blanc crème
+  {base:[0.96,0.90,0.90],dark:[0.60,0.50,0.52],light:[1.00,0.97,0.97],w:0.15}];  // blanc légèrement rosé
 function pickPalette(){let r=rnd();for(const p of ROSE_PALETTES){if((r-=p.w)<0)return p;}return ROSE_PALETTES[0];}
 
 function buildRose(o, axis, Rr, pal, birth, pts){
