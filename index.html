@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bouquet en nuage de points</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
+    font-family: ui-monospace, Menlo, Consolas, monospace; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 14px; text-align: center;
+    color: #ffffff66; font-size: 12px; letter-spacing: .04em; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">glisser : tourner · molette : zoom · R : rejouer</div>
+
+<script>
+/* ============================================================
+   Bouquet en nuage de points — JavaScript + WebGL, sans dépendance.
+   Tout est généré par code : papier kraft rose, roses, lys stargazer,
+   feuilles, ruban et un papillon bleu qui vole autour.
+   ============================================================ */
+(() => {
+'use strict';
+
+// ---------- Outils ----------------------------------------------------------
+const SEED = 20261221;                       // change la graine = autre bouquet
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const rnd = mulberry32(SEED);
+const R  = (a=0,b=1) => a+(b-a)*rnd();
+const G  = () => (rnd()+rnd()+rnd()+rnd()-2)*0.8;          // ~gaussienne
+const clamp = (x,a=0,b=1) => Math.min(b,Math.max(a,x));
+const mix   = (a,b,t) => a+(b-a)*t;
+const mixC  = (c1,c2,t) => [mix(c1[0],c2[0],t),mix(c1[1],c2[1],t),mix(c1[2],c2[2],t)];
+const scaleC= (c,k) => [c[0]*k,c[1]*k,c[2]*k];
+const sstep = (a,b,x) => {const t=clamp((x-a)/(b-a));return t*t*(3-2*t);};
+const TAU = Math.PI*2, GOLD = 2.399963;
+const hash2 = (a,b) => {const h=Math.sin(a*127.1+b*311.7)*43758.5453;return h-Math.floor(h);};
+
+const norm  = v => {const l=Math.hypot(v[0],v[1],v[2])||1;return [v[0]/l,v[1]/l,v[2]/l];};
+const cross = (a,b) => [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+function makeFrame(o, axis){
+  const a = norm(axis), up = Math.abs(a[1])<0.95 ? [0,1,0] : [1,0,0];
+  const e1 = norm(cross(up,a)), e2 = cross(a,e1);
+  return {o,e1,e2,a};
+}
+const toW = (f,x,y,z) => [
+  f.o[0]+f.e1[0]*x+f.e2[0]*y+f.a[0]*z,
+  f.o[1]+f.e1[1]*x+f.e2[1]*y+f.a[1]*z,
+  f.o[2]+f.e1[2]*x+f.e2[2]*y+f.a[2]*z];
+
+// ---------- Stockage des points --------------------------------------------
+// par point : x y z | r g b | naissance | dispersion x y z | taille  (11 floats)
+const FLOATS = 11;
+const data = [];
+function add(p, c, birth, size, jit=0.12){
+  const k = 1-jit/2+jit*rnd();
+  data.push(p[0],p[1],p[2], clamp(c[0]*k),clamp(c[1]*k),clamp(c[2]*k),
+            birth+rnd()*0.45, G()*0.9, G()*0.9+0.5, G()*0.9, size);
+}
+
+// ---------- Papier conique + ruban -----------------------------------------
+const TIP = -1.55, HEIGHT = 1.65;
+const coneBase = v => 0.035 + 0.93*Math.pow(v,0.92);
+
+function buildPaper(){
+  const N = 60000;
+  const base=[0.88,0.50,0.60], light=[0.99,0.80,0.86], inner=[0.50,0.28,0.36];
+  for(let i=0;i<N;i++){
+    const v = Math.sqrt(R(0.0004,1)), th = rnd()*TAU;
+    const fold = Math.sin(7*th + 2.5*v + 0.8*Math.sin(3*th));
+    let r = coneBase(v) * (1 + (0.03+0.14*Math.pow(1-v,3))*fold);
+    r *= 1 + 0.07*Math.pow(v,5)*Math.sin(11*th+1.3);                // bord ondulé
+    const y = TIP + v*HEIGHT + 0.06*Math.pow(v,6)*Math.sin(11*th+4);
+    const isInner = rnd()<0.1;
+    if(isInner) r *= 0.95;
+    let c = mixC(base, light, clamp(0.5+0.5*fold)**2*0.8);
+    c = mixC(c, [1,0.93,0.95], sstep(0.93,1,v)*0.5);
+    c = scaleC(c, 0.65+0.35*Math.pow(v,0.6));
+    if(isInner) c = scaleC(inner,0.8+0.4*v);
+    add([r*Math.cos(th), y, r*Math.sin(th)], c, 0.1+v*1.5, 0.0165);
+  }
+}
+
+function buildRibbon(){
+  const v0 = 0.30, y0 = TIP+v0*HEIGHT, cream=[0.98,0.90,0.93];
+  // anneau autour du papier
+  for(let i=0;i<2600;i++){
+    const th=rnd()*TAU, rr=0.40+R(-0.004,0.004);
+    add([rr*Math.cos(th), y0+R(-0.05,0.05), rr*Math.sin(th)],
+        scaleC(cream,0.85+0.15*Math.cos(th)), 1.8, 0.0135, 0.06);
+  }
+  const zc = coneBase(v0)+0.11;                                      // devant (+z)
+  // deux boucles
+  for(const side of [-1,1]){
+    for(let i=0;i<1500;i++){
+      const a=rnd()*TAU, rr=R(0.68,1), ex=Math.cos(a)*0.19*rr, ey=Math.sin(a)*0.10*rr;
+      const rot=side*0.4, x=side*0.19+ex*Math.cos(rot)-ey*Math.sin(rot);
+      const y=y0+0.02+ex*Math.sin(rot)+ey*Math.cos(rot);
+      add([x,y,zc+0.04*(1-rr)+0.02*Math.cos(a)],
+          scaleC(cream,0.8+0.25*rr), 2.0, 0.0135, 0.06);
+    }
+  }
+  // nœud
+  for(let i=0;i<350;i++){
+    const d=norm([G(),G(),G()]), r=0.04*Math.cbrt(rnd());
+    add([d[0]*r, y0+0.02+d[1]*r, zc+0.01+d[2]*r*0.8], scaleC(cream,0.75), 2.1, 0.0095, 0.06);
+  }
+  // deux pans qui retombent sur le cône
+  for(const side of [-1,1]){
+    for(let i=0;i<900;i++){
+      const s=rnd(), w=R(-1,1)*0.022*(1+0.5*s);
+      const y=y0-0.02-0.42*s, v=(y-TIP)/HEIGHT;
+      const x=side*(0.03+0.09*s)+0.015*Math.sin(7*s)+w;
+      add([x, y, coneBase(v)+0.07+0.01*Math.sin(9*s)], scaleC(cream,0.85+0.15*s), 2.2, 0.0095, 0.06);
+    }
+  }
+}
+
+// ---------- Fleurs ----------------------------------------------------------
+const ROSE_PALETTES = [
+  {base:[0.80,0.42,0.50],dark:[0.38,0.14,0.20],light:[0.96,0.72,0.76],w:0.45},   // rose poudré
+  {base:[0.84,0.72,0.62],dark:[0.46,0.34,0.28],light:[0.97,0.90,0.82],w:0.30},   // crème / beige
+  {base:[0.86,0.34,0.50],dark:[0.42,0.10,0.24],light:[0.98,0.66,0.74],w:0.25}];  // rose soutenu
+function pickPalette(){let r=rnd();for(const p of ROSE_PALETTES){if((r-=p.w)<0)return p;}return ROSE_PALETTES[0];}
+
+function buildRose(o, axis, Rr, pal, birth, pts){
+  const fr = makeFrame(o,axis), P=17, spin=rnd()*TAU;
+  let W=0; for(let k=0;k<P;k++) W+=0.25+k/(P-1);
+  for(let k=0;k<P;k++){
+    const q=k/(P-1), a=k*GOLD+spin, hw=mix(0.7,1.15,Math.pow(q,0.6));
+    const rq=Rr*(0.10+0.90*Math.pow(q,0.85)), zq=Rr*(0.95-0.70*q);
+    const n=Math.round(pts*(0.25+q)/W);
+    for(let i=0;i<n;i++){
+      const u=R(-1,1), v=Math.sqrt(rnd())*(1-0.28*u*u), th=a+u*hw;
+      const rim=sstep(0.72,1,v);
+      const rho=rq*(0.60+0.40*v)+Rr*0.16*q*rim;
+      const z=zq*(0.35+0.65*v)-Rr*0.12*q*rim;
+      let c=mixC(pal.dark,pal.base,clamp(0.15+0.5*v+0.4*q));
+      c=mixC(c,pal.light,rim*0.45);
+      c=scaleC(c,0.6+0.4*clamp(z/(Rr*0.7)));
+      add(toW(fr,rho*Math.cos(th),rho*Math.sin(th),z), c, birth, 0.0125);
+    }
+  }
+}
+
+// trajectoire d'un pétale de lys : il monte puis retombe en pointe
+const LT=(()=>{const M=40,rad=[0],hz=[0],b0=0.55,kap=-1.95;
+  for(let i=1;i<=M;i++){const s=(i-0.5)/M,b=b0+kap*s;rad.push(rad[i-1]+Math.cos(b)/M);hz.push(hz[i-1]+Math.sin(b)/M);}
+  return {M,rad,hz};})();
+const lt=(arr,s)=>{const f=s*LT.M,i=Math.min(LT.M-1,Math.floor(f)),t=f-i;return arr[i]*(1-t)+arr[i+1]*t;};
+
+function buildLily(o, axis, L, birth, pts){
+  const fr=makeFrame(o,axis), spin=rnd()*TAU;
+  for(let k=0;k<6;k++){
+    const outer=k%2===0, phi=spin+k*TAU/6, cph=Math.cos(phi), sph=Math.sin(phi);
+    const Wf=outer?0.20:0.27, lenF=outer?1:0.95, n=Math.round(pts/6);
+    let made=0, guard=0;
+    while(made<n && guard++<n*8){
+      const s=rnd(), wr=Math.pow(Math.sin(Math.PI*Math.pow(s,0.72)),0.85);
+      if(rnd()>wr) continue;
+      const u=R(-1,1), w=Wf*L*wr+0.004; made++;
+      const r=L*lenF*lt(LT.rad,s)+0.02*L, lat=u*w;
+      const z=L*lenF*lt(LT.hz,s)+0.35*w*u*u+0.035*L*Math.sin(16*s+k*2)*u*u;
+      const x=cph*r-sph*lat, y=sph*r+cph*lat;
+      // couleur : rose profond au centre, bords clairs, nervure, taches
+      const e=Math.pow(Math.abs(u),3);
+      let c=mixC([0.78,0.06,0.36],[0.97,0.48,0.68],0.15+0.5*sstep(0.3,1,s)+0.35*e);
+      c=mixC(c,[1,0.93,0.96],e*0.8*sstep(0.08,0.4,s));
+      c=mixC(c,[1,0.88,0.93],0.35*sstep(0.88,1,s));
+      if(Math.abs(u)<0.06) c=mixC(c,[0.98,0.78,0.86],0.6);
+      c=scaleC(c,0.92+0.08*Math.sin(u*16+k));
+      if(s>0.1&&s<0.62&&e<0.45){
+        const al=s*L, cs=Math.floor(al/0.04), cu=Math.floor(lat/0.04);
+        if(hash2(cs+k*13.1,cu+3.7)<0.5){
+          const fx=al/0.04-cs-0.5, fy=lat/0.04-cu-0.5;
+          if(fx*fx+fy*fy<0.07) c=[0.42,0.02,0.16];
+        }
+      }
+      c=mixC([0.78,0.93,0.55],c,sstep(0,0.2,s));                      // gorge verte
+      c=scaleC(c,0.5+0.5*sstep(0,0.45,s));
+      add(toW(fr,x,y,z), c, birth+s*0.35, 0.0125);
+    }
+  }
+  // étamines + anthères brunes
+  for(let i=0;i<6;i++){
+    const ph=spin+0.35+i*TAU/6+R(-0.1,0.1), cp=Math.cos(ph), sp=Math.sin(ph);
+    for(let j=0;j<70;j++){
+      const s=j/69, r=L*(0.03+0.20*s*s), z=L*(0.06+0.22*s);
+      add(toW(fr,cp*r,sp*r,z),[0.86,0.93,0.76],birth+0.3,0.008);
+    }
+    const rt=L*0.23, zt=L*0.28;
+    for(let j=0;j<80;j++){
+      const t=R(-1,1)*L*0.055, r=rt+t*0.89, z=zt+t*0.45, lat=G()*0.006;
+      add(toW(fr,cp*r-sp*lat,sp*r+cp*lat,z+G()*0.004),
+          mixC([0.55,0.22,0.08],[0.88,0.52,0.12],rnd()),birth+0.35,0.011);
+    }
+  }
+  // pistil
+  for(let j=0;j<60;j++){const s=j/59;
+    add(toW(fr,L*0.08*s*s*Math.cos(spin),L*0.08*s*s*Math.sin(spin),L*(0.05+0.30*s)),[0.88,0.95,0.78],birth+0.3,0.008);}
+  for(let j=0;j<45;j++){const d=norm([G(),G(),G()]);
+    add(toW(fr,L*0.08*Math.cos(spin)+d[0]*0.014,L*0.08*Math.sin(spin)+d[1]*0.014,L*0.35+d[2]*0.016),
+        [0.93,0.48,0.62],birth+0.35,0.011);}
+  // cœur vert
+  for(let j=0;j<90;j++){const a=rnd()*TAU,r=R(0,0.035)*L*2.5;
+    add(toW(fr,r*Math.cos(a),r*Math.sin(a),R(0,0.05)*L),[0.5,0.78,0.3],birth,0.009);}
+}
+
+function buildLeaves(C0,Rd){
+  // dôme vert sombre sous les fleurs (pour ne pas voir de trous noirs)
+  for(let i=0;i<5200;i++){
+    const polar=Math.acos(1-rnd()*(1-Math.cos(1.5))), ph=rnd()*TAU, rr=Rd*0.8;
+    add([C0[0]+rr*Math.sin(polar)*Math.cos(ph), C0[1]+rr*0.85*Math.cos(polar), C0[2]+rr*Math.sin(polar)*Math.sin(ph)],
+        mixC([0.04,0.13,0.07],[0.12,0.30,0.12],rnd()), 1.8+rnd()*0.8, 0.013);
+  }
+  // grandes feuilles qui dépassent du bord
+  for(let i=0;i<18;i++){
+    const polar=R(1.1,1.45), ph=i*GOLD+0.7;
+    const n=[Math.sin(polar)*Math.cos(ph),Math.cos(polar),Math.sin(polar)*Math.sin(ph)];
+    const o=[C0[0]+n[0]*Rd*0.95, C0[1]+n[1]*Rd*0.82, C0[2]+n[2]*Rd*0.95];
+    const dir=norm([n[0],n[1]*0.3-0.05,n[2]]), fr=makeFrame(o,dir), len=0.5*R(0.8,1.1);
+    for(let j=0;j<460;j++){
+      const s=rnd(), wr=Math.pow(Math.sin(Math.PI*Math.pow(s,0.65)),0.9);
+      if(rnd()>wr) continue;
+      const u=R(-1,1), w=0.09*wr;
+      const x=u*w, y=0.5*Math.abs(u)*w-0.35*s*s*len*0.6, z=s*len;
+      const rib=Math.abs(u)<0.07?0.18:0;
+      const c=mixC(mixC([0.07,0.26,0.11],[0.27,0.57,0.22],0.5*s+0.3*rnd()),[0.6,0.8,0.45],rib);
+      add(toW(fr,x,y,z), c, 2.2+rnd()*0.6, 0.0115);
+    }
+  }
+}
+
+function buildFlowers(){
+  const C0=[0,0.08,0], Rd=0.95, N=56, items=[];
+  for(let i=0;i<N;i++){
+    const t=(i+0.5)/N, polar=Math.acos(1-t*(1-Math.cos(1.4))), ph=i*GOLD;
+    items.push({i,t,n:[Math.sin(polar)*Math.cos(ph),Math.cos(polar),Math.sin(polar)*Math.sin(ph)]});
+  }
+  buildLeaves(C0,Rd);
+  for(const it of items){
+    const {i,t,n}=it;
+    const o=[C0[0]+n[0]*Rd, C0[1]+n[1]*Rd*1.0, C0[2]+n[2]*Rd];
+    const axis=[n[0]*0.9, n[1]+0.25, n[2]*0.9];
+    const birth=2.0+(1-t)*2.2;                                       // du bord vers le centre
+    if(i%5===2 && t<0.88){
+      const lo=[o[0]+n[0]*0.07,o[1]+n[1]*0.07,o[2]+n[2]*0.07];
+      buildLily(lo, axis, 0.55*R(0.92,1.08), birth, 7000);
+    } else {
+      buildRose(o, axis, 0.25*(1-0.2*t)*R(0.9,1.1), pickPalette(), birth, 1900);
+    }
+  }
+}
+
+buildPaper();
+buildRibbon();
+buildFlowers();
+const STATIC = new Float32Array(data);
+const STATIC_COUNT = STATIC.length/FLOATS;
+
+// ---------- Papillon (animé en JS à chaque image) --------------------------
+const WING_PTS = 1150, BODY_PTS = 220, BF_N = WING_PTS*2+BODY_PTS;
+const wing = [];
+{
+  const E=[{cx:0.62,cy:0.30,rx:0.62,ry:0.42,rot:0.45},{cx:0.42,cy:-0.22,rx:0.40,ry:0.30,rot:-0.3}];
+  const dist=(e,x,y)=>{const dx=x-e.cx,dy=y-e.cy,c=Math.cos(e.rot),s=Math.sin(e.rot);
+    const a=dx*c+dy*s,b=-dx*s+dy*c;return Math.hypot(a/e.rx,b/e.ry);};
+  while(wing.length<WING_PTS){
+    const x=R(0,1.25), y=R(-0.6,0.85), d=Math.min(dist(E[0],x,y),dist(E[1],x,y));
+    if(d>1) continue;
+    let c;
+    if(d>0.84) c=(d>0.9&&d<0.96&&hash2(x*40,y*40)<0.35)?[0.95,0.97,1]:[0.03,0.05,0.13];
+    else {
+      c=mixC([0.06,0.28,0.92],[0.40,0.82,1.0],(1-d)*0.9);
+      c=scaleC(c,0.85+0.15*Math.sin(x*26+y*9));                         // nervures
+    }
+    wing.push({x,y,c});
+  }
+}
+const bf = new Float32Array(BF_N*FLOATS);
+function updateButterfly(t, appear){
+  const pa=t=>{const a=0.45*t+1,rad=1.25+0.15*Math.sin(0.6*t);
+    return [rad*Math.cos(a),0.55+0.5*Math.sin(0.8*t),rad*Math.sin(a)];};
+  const P=pa(t), P2=pa(t+0.05), psi=Math.atan2(P2[0]-P[0],P2[2]-P[2]);
+  const cp=Math.cos(psi), sp=Math.sin(psi), S=0.24;
+  const f=0.15+0.95*Math.sin(t*16), cf=Math.cos(f), sf=Math.sin(f);
+  const size=0.0105*appear;
+  let o=0;
+  const put=(X,Y,Z,c)=>{
+    bf[o++]=P[0]+X*cp+Z*sp; bf[o++]=P[1]+Y; bf[o++]=P[2]-X*sp+Z*cp;
+    bf[o++]=c[0]; bf[o++]=c[1]; bf[o++]=c[2];
+    bf[o++]=-10; bf[o++]=0; bf[o++]=0; bf[o++]=0; bf[o++]=size;
+  };
+  for(const side of [-1,1]) for(const w of wing)
+    put(side*w.x*S*cf, w.x*S*sf, w.y*S, w.c);
+  for(let i=0;i<BODY_PTS;i++){
+    const z=-0.1+0.22*(i/BODY_PTS);
+    put(G()*0.006, G()*0.006, z, [0.05,0.05,0.09]);
+  }
+}
+
+// ---------- WebGL -----------------------------------------------------------
+const canvas=document.getElementById('c');
+const gl=canvas.getContext('webgl',{antialias:false,alpha:false});
+if(!gl){document.body.innerHTML='<p style="color:#fff;padding:2em">WebGL est requis.</p>';return;}
+
+const VS=`
+attribute vec3 aPos; attribute vec3 aCol; attribute float aBirth; attribute vec3 aRand; attribute float aSize;
+uniform float uTime,uRotY,uTilt,uAspect,uFocal,uCam,uHalfH;
+varying vec3 vCol;
+void main(){
+  float t=clamp((uTime-aBirth)/1.8,0.,1.);
+  float e=1.-pow(1.-t,3.);
+  vec3 p=aPos+aRand*(1.-e)*(1.-e)*1.2;          // la poussière se rassemble
+  p.y+=0.3;
+  float c=cos(uRotY),s=sin(uRotY);
+  p=vec3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);
+  float ct=cos(uTilt),st=sin(uTilt);
+  p=vec3(p.x,ct*p.y-st*p.z,st*p.y+ct*p.z);
+  float w=uCam-p.z;
+  if(e<0.02||w<0.3){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=0.;vCol=vec3(0.);return;}
+  vec2 xy=p.xy/w*uFocal;
+  gl_Position=vec4(xy.x/uAspect,xy.y,-p.z*0.15,1.);
+  gl_PointSize=max(aSize*uFocal/w*uHalfH*e,0.);
+  vCol=aCol*(0.62+0.38*smoothstep(-1.3,1.3,p.z));
+}`;
+const FS=`precision mediump float; varying vec3 vCol; void main(){gl_FragColor=vec4(vCol,1.);}`;
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+const prog=gl.createProgram();
+gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));
+['aPos','aCol','aBirth','aRand','aSize'].forEach((n,i)=>gl.bindAttribLocation(prog,i,n));
+gl.linkProgram(prog);gl.useProgram(prog);
+const U={};['uTime','uRotY','uTilt','uAspect','uFocal','uCam','uHalfH'].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
+
+const STRIDE=FLOATS*4;
+function bindLayout(){
+  [[0,3,0],[1,3,12],[2,1,24],[3,3,28],[4,1,40]].forEach(([i,n,off])=>{
+    gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,n,gl.FLOAT,false,STRIDE,off);});
+}
+const bufS=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bufS);gl.bufferData(gl.ARRAY_BUFFER,STATIC,gl.STATIC_DRAW);
+const bufB=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bufB);gl.bufferData(gl.ARRAY_BUFFER,bf.byteLength,gl.DYNAMIC_DRAW);
+gl.enable(gl.DEPTH_TEST);gl.clearColor(0,0,0,1);
+
+// ---------- Interaction -----------------------------------------------------
+let rotY=0.4, tilt=0.12, cam=4.5, dragging=false, lx=0, ly=0, t0=performance.now();
+function resize(){
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  canvas.width=Math.round(innerWidth*dpr);canvas.height=Math.round(innerHeight*dpr);
+  gl.viewport(0,0,canvas.width,canvas.height);
+}
+addEventListener('resize',resize);resize();
+canvas.addEventListener('pointerdown',e=>{dragging=true;lx=e.clientX;ly=e.clientY;canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener('pointermove',e=>{if(!dragging)return;
+  rotY+=(e.clientX-lx)*0.008;tilt=clamp(tilt+(e.clientY-ly)*0.005,-0.5,0.9);lx=e.clientX;ly=e.clientY;});
+canvas.addEventListener('pointerup',()=>dragging=false);
+canvas.addEventListener('pointercancel',()=>dragging=false);
+canvas.addEventListener('wheel',e=>{e.preventDefault();cam=clamp(cam*(1+e.deltaY*0.001),2.4,7);},{passive:false});
+addEventListener('keydown',e=>{if(e.key==='r'||e.key==='R')t0=performance.now();});
+canvas.addEventListener('dblclick',()=>t0=performance.now());
+
+// ---------- Boucle ----------------------------------------------------------
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(0.05,(now-last)/1000);last=now;
+  const t=(now-t0)/1000;
+  if(!dragging) rotY+=dt*0.35;
+  const aspect=canvas.width/canvas.height;
+  const breath=-0.6*(0.5-0.5*Math.cos(t*0.25));                    // léger zoom avant/arrière
+  gl.uniform1f(U.uTime,t);gl.uniform1f(U.uRotY,rotY);gl.uniform1f(U.uTilt,tilt);
+  gl.uniform1f(U.uAspect,aspect);gl.uniform1f(U.uFocal,2.4*Math.min(1,aspect*1.3));
+  gl.uniform1f(U.uCam,clamp(cam+breath,2.2,7));gl.uniform1f(U.uHalfH,canvas.height/2);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER,bufS);bindLayout();gl.drawArrays(gl.POINTS,0,STATIC_COUNT);
+
+  updateButterfly(t,sstep(4.5,6,t));
+  gl.bindBuffer(gl.ARRAY_BUFFER,bufB);gl.bufferSubData(gl.ARRAY_BUFFER,0,bf);bindLayout();
+  gl.drawArrays(gl.POINTS,0,BF_N);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+console.log('points :',STATIC_COUNT+BF_N);
+})();
+</script>
+</body>
+</html>
