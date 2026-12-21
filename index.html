@@ -250,7 +250,7 @@ function buildLeaves(C0,Rd){
 }
 
 function buildFlowers(){
-  const C0=[0,0.08,0], Rd=0.95, N=70, items=[];
+  const C0=[0,0.08,0], Rd=0.95, N=84, items=[];
   for(let i=0;i<N;i++){
     const t=(i+0.5)/N, polar=Math.acos(1-t*(1-Math.cos(1.55))), ph=i*GOLD;
     items.push({i,t,n:[Math.sin(polar)*Math.cos(ph),Math.cos(polar),Math.sin(polar)*Math.sin(ph)]});
